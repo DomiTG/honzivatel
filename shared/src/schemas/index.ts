@@ -60,7 +60,10 @@ export const UpdateLobbySettingsSchema = z.object({
 });
 
 export const JoinLobbySchema = z.object({
-  code: z.string().length(6, 'Lobby code must be exactly 6 characters').toUpperCase(),
+  code: z
+    .string()
+    .length(6, 'Lobby code must be exactly 6 characters')
+    .transform((val) => val.toUpperCase()),
 });
 
 // ─── Game / Answer Schemas ────────────────────────────────────────────────────
@@ -74,10 +77,15 @@ export const SubmitAnswerSchema = z.object({
 
 // ─── Question Schemas ─────────────────────────────────────────────────────────
 
-export const MultipleChoicePayloadSchema = z.object({
-  choices: z.array(z.string().min(1)).min(2).max(6),
-  correctIndex: z.number().int().min(0),
-});
+export const MultipleChoicePayloadSchema = z
+  .object({
+    choices: z.array(z.string().min(1)).min(2).max(6),
+    correctIndex: z.number().int().min(0),
+  })
+  .refine((data) => data.correctIndex < data.choices.length, {
+    message: 'correctIndex must be a valid index within the choices array',
+    path: ['correctIndex'],
+  });
 
 export const NumericPayloadSchema = z.object({
   correctAnswer: z.number(),
