@@ -1,0 +1,388 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Auth & Identity ──────────────────────────────────────────────────────────
+
+model User {
+  id           String    @id @default(uuid())
+  email        String?   @unique
+  username     String    @unique
+  passwordHash String?
+  isGuest      Boolean   @default(false)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  lastSeenAt   DateTime  @default(now())
+  onlineStatus String    @default("OFFLINE")
+
+  // Relations
+  sessions           Session[]
+  profile            Profile?
+  sentFriendRequests FriendRequest[]    @relation("FriendRequestSender")
+  receivedFriendRequests FriendRequest[] @relation("FriendRequestReceiver")
+  friendships1       Friendship[]       @relation("FriendshipUser1")
+  friendships2       Friendship[]       @relation("FriendshipUser2")
+  sentMessages       DirectMessage[]    @relation("MessageSender")
+  receivedMessages   DirectMessage[]    @relation("MessageReceiver")
+  hostedLobbies      Lobby[]            @relation("LobbyHost")
+  lobbyPlayers       LobbyPlayer[]
+  hostedGames        Game[]             @relation("GameWinner")
+  gamePlayers        GamePlayer[]
+  createdQuestions   Question[]         @relation("QuestionCreator")
+  questionReports    QuestionReport[]   @relation("QuestionReporter")
+  questionSets       QuestionSet[]
+  leaderboardSnapshots LeaderboardSnapshot[]
+  hostedTournaments  Tournament[]       @relation("TournamentHost")
+  tournamentMatches1 TournamentMatch[]  @relation("TournamentMatchPlayer1")
+  tournamentMatches2 TournamentMatch[]  @relation("TournamentMatchPlayer2")
+  tournamentWins     TournamentMatch[]  @relation("TournamentMatchWinner")
+
+  @@map("users")
+}
+
+model Session {
+  id        String   @id @default(uuid())
+  userId    String
+  token     String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([token])
+  @@map("sessions")
+}
+
+model Profile {
+  id        String   @id @default(uuid())
+  userId    String   @unique
+  avatarUrl String?
+  bio       String?
+  stats     String   @default("{\"elo\":1000,\"wins\":0,\"losses\":0,\"gamesPlayed\":0,\"avgResponseTime\":0,\"streak\":0}")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("profiles")
+}
+
+// ─── Social ───────────────────────────────────────────────────────────────────
+
+model FriendRequest {
+  id         String   @id @default(uuid())
+  senderId   String
+  receiverId String
+  status     String   @default("PENDING")
+  createdAt  DateTime @default(now())
+
+  sender   User @relation("FriendRequestSender", fields: [senderId], references: [id], onDelete: Cascade)
+  receiver User @relation("FriendRequestReceiver", fields: [receiverId], references: [id], onDelete: Cascade)
+
+  @@unique([senderId, receiverId])
+  @@index([receiverId])
+  @@map("friend_requests")
+}
+
+model Friendship {
+  id        String   @id @default(uuid())
+  userId1   String
+  userId2   String
+  createdAt DateTime @default(now())
+
+  user1 User @relation("FriendshipUser1", fields: [userId1], references: [id], onDelete: Cascade)
+  user2 User @relation("FriendshipUser2", fields: [userId2], references: [id], onDelete: Cascade)
+
+  @@unique([userId1, userId2])
+  @@index([userId1])
+  @@index([userId2])
+  @@map("friendships")
+}
+
+model DirectMessage {
+  id         String    @id @default(uuid())
+  senderId   String
+  receiverId String
+  content    String
+  readAt     DateTime?
+  createdAt  DateTime  @default(now())
+
+  sender   User @relation("MessageSender", fields: [senderId], references: [id], onDelete: Cascade)
+  receiver User @relation("MessageReceiver", fields: [receiverId], references: [id], onDelete: Cascade)
+
+  @@index([senderId, receiverId])
+  @@index([receiverId, readAt])
+  @@map("direct_messages")
+}
+
+// ─── Lobby ────────────────────────────────────────────────────────────────────
+
+model Lobby {
+  id                String   @id @default(uuid())
+  code              String   @unique
+  hostId            String
+  privacy           String   @default("PUBLIC")
+  maxPlayers        Int      @default(6)
+  selectedMap       String   @default("world")
+  rounds            Int      @default(3)
+  answerTimeLimit   Int      @default(30)
+  allowBots         Boolean  @default(true)
+  spectatorsEnabled Boolean  @default(false)
+  gameStatus        String   @default("WAITING")
+  settings          String   @default("{}")
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  host    User          @relation("LobbyHost", fields: [hostId], references: [id])
+  players LobbyPlayer[]
+  games   Game[]
+
+  @@index([code])
+  @@index([gameStatus])
+  @@map("lobbies")
+}
+
+model LobbyPlayer {
+  id            String   @id @default(uuid())
+  lobbyId       String
+  userId        String
+  isReady       Boolean  @default(false)
+  isBot         Boolean  @default(false)
+  botDifficulty String?
+  seat          Int      @default(0)
+  createdAt     DateTime @default(now())
+
+  lobby Lobby @relation(fields: [lobbyId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([lobbyId, userId])
+  @@unique([lobbyId, seat])
+  @@index([lobbyId])
+  @@map("lobby_players")
+}
+
+// ─── Game ─────────────────────────────────────────────────────────────────────
+
+model Game {
+  id               String    @id @default(uuid())
+  lobbyId          String
+  status           String    @default("IN_PROGRESS")
+  currentPhase     String    @default("CLAIMING")
+  currentRound     Int       @default(1)
+  currentTurnOrder String    @default("[]")
+  mapSnapshot      String    @default("{}")
+  startedAt        DateTime  @default(now())
+  endedAt          DateTime?
+  winnerId         String?
+
+  lobby   Lobby        @relation(fields: [lobbyId], references: [id])
+  winner  User?        @relation("GameWinner", fields: [winnerId], references: [id])
+  players GamePlayer[]
+  turns   GameTurn[]
+
+  @@index([lobbyId])
+  @@index([status])
+  @@map("games")
+}
+
+model GamePlayer {
+  id              String @id @default(uuid())
+  gameId          String
+  userId          String
+  isBot           Boolean @default(false)
+  lives           Int    @default(3)
+  score           Int    @default(0)
+  territories     String @default("[]")
+  answersCorrect  Int    @default(0)
+  answersTotal    Int    @default(0)
+  avgResponseTime Float  @default(0)
+
+  game Game @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([gameId, userId])
+  @@index([gameId])
+  @@map("game_players")
+}
+
+model GameTurn {
+  id                 String    @id @default(uuid())
+  gameId             String
+  roundNumber        Int
+  turnNumber         Int
+  actingPlayerId     String
+  actionType         String
+  questionId         String?
+  targetTerritoryId  String?
+  sourceTerritoryId  String?
+  attackerAnswer     String?
+  defenderAnswer     String?
+  attackerTime       Float?
+  defenderTime       Float?
+  outcome            String?
+  createdAt          DateTime  @default(now())
+
+  game Game @relation(fields: [gameId], references: [id], onDelete: Cascade)
+
+  @@index([gameId])
+  @@index([actingPlayerId])
+  @@map("game_turns")
+}
+
+// ─── Maps ─────────────────────────────────────────────────────────────────────
+
+model MapDefinition {
+  id          String   @id @default(uuid())
+  name        String
+  slug        String   @unique
+  territories String   @default("[]")
+  adjacency   String   @default("{}")
+  isDefault   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  @@index([slug])
+  @@map("map_definitions")
+}
+
+// ─── Questions ────────────────────────────────────────────────────────────────
+
+model Question {
+  id            String   @id @default(uuid())
+  prompt        String
+  type          String
+  difficulty    String   @default("MEDIUM")
+  category      String   @default("MIXED")
+  tags          String   @default("[]")
+  explanation   String?
+  mediaUrl      String?
+  answerPayload String   @default("{}")
+  createdBy     String
+  approved      Boolean  @default(false)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  creator          User                   @relation("QuestionCreator", fields: [createdBy], references: [id])
+  reports          QuestionReport[]
+  questionSetLinks QuestionSetQuestion[]
+
+  @@index([type])
+  @@index([difficulty])
+  @@index([category])
+  @@index([approved])
+  @@map("questions")
+}
+
+model QuestionSet {
+  id          String   @id @default(uuid())
+  name        String
+  description String?
+  isPublic    Boolean  @default(false)
+  ownerId     String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  owner     User                  @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  questions QuestionSetQuestion[]
+
+  @@index([ownerId])
+  @@index([isPublic])
+  @@map("question_sets")
+}
+
+model QuestionSetQuestion {
+  id            String @id @default(uuid())
+  questionSetId String
+  questionId    String
+  order         Int    @default(0)
+
+  questionSet QuestionSet @relation(fields: [questionSetId], references: [id], onDelete: Cascade)
+  question    Question    @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@unique([questionSetId, questionId])
+  @@index([questionSetId])
+  @@map("question_set_questions")
+}
+
+model QuestionReport {
+  id         String   @id @default(uuid())
+  questionId String
+  reporterId String
+  reason     String
+  status     String   @default("OPEN")
+  createdAt  DateTime @default(now())
+
+  question Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  reporter User     @relation("QuestionReporter", fields: [reporterId], references: [id], onDelete: Cascade)
+
+  @@index([questionId])
+  @@index([status])
+  @@map("question_reports")
+}
+
+// ─── Leaderboard ─────────────────────────────────────────────────────────────
+
+model LeaderboardSnapshot {
+  id              String   @id @default(uuid())
+  userId          String
+  elo             Int      @default(1000)
+  wins            Int      @default(0)
+  losses          Int      @default(0)
+  gamesPlayed     Int      @default(0)
+  avgResponseTime Float    @default(0)
+  streak          Int      @default(0)
+  createdAt       DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([elo])
+  @@map("leaderboard_snapshots")
+}
+
+// ─── Tournaments ──────────────────────────────────────────────────────────────
+
+model Tournament {
+  id         String    @id @default(uuid())
+  name       String
+  hostId     String
+  status     String    @default("OPEN")
+  bracket    String    @default("[]")
+  maxPlayers Int       @default(8)
+  createdAt  DateTime  @default(now())
+  startedAt  DateTime?
+  endedAt    DateTime?
+
+  host    User              @relation("TournamentHost", fields: [hostId], references: [id])
+  matches TournamentMatch[]
+
+  @@index([status])
+  @@map("tournaments")
+}
+
+model TournamentMatch {
+  id           String    @id @default(uuid())
+  tournamentId String
+  round        Int
+  player1Id    String?
+  player2Id    String?
+  winnerId     String?
+  gameId       String?
+  scheduledAt  DateTime?
+
+  tournament Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  player1    User?      @relation("TournamentMatchPlayer1", fields: [player1Id], references: [id])
+  player2    User?      @relation("TournamentMatchPlayer2", fields: [player2Id], references: [id])
+  winner     User?      @relation("TournamentMatchWinner", fields: [winnerId], references: [id])
+
+  @@index([tournamentId])
+  @@map("tournament_matches")
+}
