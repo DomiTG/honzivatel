@@ -1,11 +1,12 @@
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import { prisma } from '../index';
-import type { User } from '@prisma/client';
+
+type PrismaUser = Awaited<ReturnType<typeof prisma.user.findUniqueOrThrow>>;
 
 export interface AuthRequest extends Request {
   userId?: string;
-  user?: User;
+  user?: PrismaUser;
 }
 
 const JWT_SECRET = process.env.JWT_SECRET || 'honzivatel-secret-key';
